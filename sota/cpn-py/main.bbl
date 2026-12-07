@@ -1,0 +1,59 @@
+\begin{thebibliography}{1}
+\providecommand{\url}[1]{\texttt{#1}}
+\providecommand{\urlprefix}{URL }
+\providecommand{\doi}[1]{https://doi.org/#1}
+
+\bibitem{DBLP:conf/bpm/Berti0A23}
+Berti, A., Schuster, D., van~der Aalst, W.M.P.: {Abstractions, Scenarios, and
+  Prompt Definitions for Process Mining with LLMs: A Case Study}. In: Weerdt,
+  J.D., Pufahl, L. (eds.) Business Process Management Workshops - {BPM} 2023
+  International Workshops, Utrecht, The Netherlands, September 11-15, 2023,
+  Revised Selected Papers. Lecture Notes in Business Information Processing,
+  vol.~492, pp. 427--439. Springer (2023),
+  \url{https://doi.org/10.1007/978-3-031-50974-2\_32}
+
+\bibitem{Berti2023}
+Berti, A., van Zelst, S.J., Schuster, D.: {PM4Py: A process mining library for
+  Python}. Softw. Impacts  \textbf{17},  100556 (2023),
+  \url{https://doi.org/10.1016/j.simpa.2023.100556}
+
+\bibitem{Dijkman2024}
+Dijkman, R.M.: {SimPN: A Python Library for Modeling and Simulating Timed,
+  Colored Petri Nets}. In: del{-}R{\'{\i}}o{-}Ortega, A., Montali, M.,
+  Rinderle{-}Ma, S., Reijers, H.A., vom Brocke, J., Weske, M., Depaire, B.,
+  Indulska, M., van~der Aa, H., Adrian, W.T., Genga, L., Leemans, S.J.J.,
+  Gdowska, K., G{\'{o}}mez{-}L{\'{o}}pez, M.T., Rehse, J., Agostinelli, S.
+  (eds.) Proceedings of the Best Dissertation Award, Doctoral Consortium, and
+  Demonstration {\&} Resources Forum at {BPM} 2024 co-located with 22nd
+  International Conference on Business Process Management {(BPM} 2024), Krakow,
+  Poland, September 1st to 6th, 2024. {CEUR} Workshop Proceedings, vol.~3758,
+  pp. 71--75. CEUR-WS.org (2024),
+  \url{https://ceur-ws.org/Vol-3758/paper-12.pdf}
+
+\bibitem{Ratzer2003}
+Ratzer, A.V., Wells, L., Lassen, H.M., Laursen, M., Qvortrup, J.F., Stissing,
+  M.S., Westergaard, M., Christensen, S., Jensen, K.: {CPN Tools for Editing,
+  Simulating, and Analysing Coloured Petri Nets}. In: van~der Aalst, W.M.P.,
+  Best, E. (eds.) Applications and Theory of Petri Nets 2003, 24th
+  International Conference, {ICATPN} 2003, Eindhoven, The Netherlands, June
+  23-27, 2003, Proceedings. Lecture Notes in Computer Science, vol.~2679, pp.
+  450--462. Springer (2003), \url{https://doi.org/10.1007/3-540-44919-1\_28}
+
+\bibitem{Reisig2013}
+Reisig, W.: {Understanding Petri Nets - Modeling Techniques, Analysis Methods,
+  Case Studies}. Springer (2013),
+  \url{https://doi.org/10.1007/978-3-642-33278-4}
+
+\bibitem{DBLP:journals/sttt/RozinatMSA08}
+Rozinat, A., Mans, R.S., Song, M., van~der Aalst, W.M.P.: Discovering colored
+  petri nets from event logs. Int. J. Softw. Tools Technol. Transf.
+  \textbf{10}(1),  57--74 (2008),
+  \url{https://doi.org/10.1007/s10009-007-0051-0}
+
+\bibitem{Verbeek2021}
+Verbeek, E., Fahland, D.: Cpn ide: An extensible replacement for cpn tools that
+  uses access/cpn. In: 3rd International Conference on Process Mining, ICPM
+  2021. pp. 29--30. CEUR-WS. org (2021),
+  \url{https://research.tue.nl/files/201243951/demo_197.pdf}
+
+\end{thebibliography}
