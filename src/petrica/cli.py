@@ -53,7 +53,8 @@ def main() -> int:
             "--output",
             type=Path,
             required=True,
-            help="new directory for diagrams and evidence",
+            help="directory for diagrams and evidence. "
+            "An existing evaluation directory is resumed.",
         )
     for command in (generate, evaluation, web):
         command.add_argument(
@@ -68,14 +69,14 @@ def main() -> int:
         if args.command == "serve":
             serve(args.port, args.effort)
             return 0
-        if args.output.exists():
-            raise ValueError(f"Output directory already exists: {args.output}")
         model = LanguageModel(args.effort)
         if args.command == "evaluate":
             cases = load_cases(args.dataset, args.cases)
             evaluate(args.output, cases, model, args.dataset)
             print(f"Evaluation written to {args.output}")
             return 0
+        if args.output.exists():
+            raise ValueError(f"Output directory already exists: {args.output}")
         text = args.description.read_text(encoding="utf-8")
         report = record_run(
             args.output,

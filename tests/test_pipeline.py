@@ -119,3 +119,22 @@ class PipelineTests(unittest.TestCase):
                 self.assertEqual(
                     next(csv.DictReader(report))["diagram"], "1.3/run-2/process.bpmn"
                 )
+
+    def test_evaluation_resumes_without_repeating_recorded_runs(self):
+        cases = {"1.3": ("Request", "Review the request.")}
+        complete_run = [*INITIAL, ("dependencies", dependencies("Review request"))]
+        with TemporaryDirectory() as temp:
+            folder = Path(temp) / "evaluation"
+            evaluate(folder, cases, ScriptedModel(complete_run * 2), None)
+            # Simulate an interruption during the second run.
+            (folder / "1.3" / "run-2" / "run.json").unlink()
+            model = ScriptedModel(complete_run)
+            evaluate(folder, cases, model, None)
+            self.assertEqual(len(model.calls), len(complete_run))
+            with (folder / "runs.csv").open() as report:
+                rows = list(csv.DictReader(report))
+            self.assertEqual([row["status"] for row in rows], ["success", "success"])
+
+            model.effort = "high"
+            with self.assertRaises(ValueError):
+                evaluate(folder, cases, model, None)

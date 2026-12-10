@@ -2,15 +2,17 @@
 
 from collections.abc import Callable
 import csv
+import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 from time import perf_counter
 from urllib.request import urlopen
 
 from .export import render_generation
 from .model import MODEL, LanguageModel
-from .pipeline import Generation, complexity, generate
+from .pipeline import PROMPTS, Generation, complexity, generate
 
 PET_COMMIT = "1eb6a13ae93e844783a5db9aaf940f5a0f587154"
 PET_URL = (
@@ -31,6 +33,14 @@ def dump_json(path: Path, data) -> None:
     path.write_text(
         json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
+
+
+def prompts_digest() -> str:
+    """Identify the prompt files, so a resumed evaluation uses the same prompts."""
+    digest = hashlib.sha256()
+    for path in sorted(PROMPTS.glob("*.md")):
+        digest.update(path.name.encode() + b"\0" + path.read_bytes())
+    return digest.hexdigest()
 
 
 def record_run(
@@ -129,30 +139,45 @@ def evaluate(
     model: LanguageModel,
     dataset: Path | None,
 ):
-    folder.mkdir(parents=True)
-    dump_json(
-        folder / "evaluation.json",
-        {
-            "source": PET_URL if dataset is None else str(dataset.resolve()),
-            "cases": list(cases),
-            "model": MODEL,
-            "provider": "codex-cli",
-            "effort": model.effort,
-            "runs_per_case": 2,
-            "selection": "Lowest mean of the five complexity counts among successful runs. Ties use run order.",
-        },
-    )
+    settings = {
+        "source": PET_URL if dataset is None else str(dataset.resolve()),
+        "model": MODEL,
+        "provider": "codex-cli",
+        "effort": model.effort,
+        "prompts": prompts_digest(),
+        "runs_per_case": 2,
+        "selection": "Lowest mean of the five complexity counts among successful runs. Ties use run order.",
+    }
+    # An existing folder resumes an interrupted evaluation with the same settings.
+    settings_file = folder / "evaluation.json"
+    if settings_file.is_file():
+        if json.loads(settings_file.read_text(encoding="utf-8")) != settings:
+            raise ValueError(
+                f"{folder} holds an evaluation with different settings. "
+                "Use a new output directory."
+            )
+    else:
+        folder.mkdir(parents=True, exist_ok=True)
+        dump_json(settings_file, settings)
     summaries, review = [], []
     for case, (title, text) in cases.items():
         candidates = []
         for attempt in (1, 2):
             relative = Path(case) / f"run-{attempt}"
-            report = record_run(folder / relative, text, title, model)
-            print(f"{case} run {attempt}: {report['status']}", flush=True)
+            run_file = folder / relative / "run.json"
+            if run_file.is_file():
+                report = json.loads(run_file.read_text(encoding="utf-8"))
+                print(f"{case} run {attempt}: {report['status']} (recorded)")
+            else:
+                # A folder without run.json was interrupted. Run it again.
+                shutil.rmtree(folder / relative, ignore_errors=True)
+                report = record_run(folder / relative, text, title, model)
+                print(f"{case} run {attempt}: {report['status']}", flush=True)
             metrics = report["complexity"] or {}
             summaries.append(
                 {
                     "case": case,
+                    "title": title,
                     "run": attempt,
                     "status": report["status"],
                     "generation_seconds": report["generation_seconds"],
@@ -171,6 +196,7 @@ def evaluate(
             review.append(
                 {
                     "case": case,
+                    "title": title,
                     "description": str(selected / "description.txt"),
                     "diagram": str(selected / diagram),
                 }
@@ -179,6 +205,7 @@ def evaluate(
             review.append(
                 {
                     "case": case,
+                    "title": title,
                     "description": str(Path(case) / "run-1" / "description.txt"),
                 }
             )
@@ -186,6 +213,7 @@ def evaluate(
         folder / "runs.csv",
         [
             "case",
+            "title",
             "run",
             "status",
             "generation_seconds",
@@ -204,6 +232,6 @@ def evaluate(
     )
     write_csv(
         folder / "review.csv",
-        ["case", "description", "diagram", *RATINGS, "notes"],
+        ["case", "title", "description", "diagram", *RATINGS, "notes"],
         review,
     )
