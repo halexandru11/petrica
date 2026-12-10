@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from petrica.model import LanguageModel
+from petrica.model import LanguageModel, require_login
 from petrica.pipeline import Description
 
 
@@ -40,6 +40,7 @@ class CodexModelTests(unittest.TestCase):
                     "CODEX_ACCESS_TOKEN": "unused",
                 },
             ):
+                require_login()
                 model = LanguageModel("medium")
                 output = model.ask(
                     "reformulate",

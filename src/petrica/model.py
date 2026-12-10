@@ -17,42 +17,46 @@ class GenerationError(ValueError):
     pass
 
 
+def run_codex(args, *, cwd=None, prompt=None, timeout=180):
+    # Without API keys in its environment, Codex uses the ChatGPT sign-in.
+    environment = dict(os.environ)
+    for name in ("OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"):
+        environment.pop(name, None)
+    try:
+        return subprocess.run(
+            ["codex", *args],
+            cwd=cwd,
+            env=environment,
+            input=prompt,
+            stdin=subprocess.DEVNULL if prompt is None else None,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except FileNotFoundError as error:
+        raise GenerationError(
+            "Install the Codex CLI and make sure codex is on your path"
+        ) from error
+    except subprocess.TimeoutExpired as error:
+        raise GenerationError("The Codex CLI timed out") from error
+    except OSError as error:
+        raise GenerationError(
+            f"Could not run the Codex CLI: {error.strerror}"
+        ) from error
+
+
+def require_login() -> None:
+    """Fail unless Codex is signed in with ChatGPT. Call once at startup."""
+    status = run_codex(("login", "status"), timeout=15)
+    output = (status.stdout + status.stderr).lower()
+    if status.returncode or "logged in using chatgpt" not in output:
+        raise GenerationError("Run codex login and sign in with ChatGPT")
+
+
 class LanguageModel:
     def __init__(self, effort: str):
         self.effort = effort
         self.calls = []
-        self.environment = dict(os.environ)
-        for name in ("OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"):
-            self.environment.pop(name, None)
-        status = self.run(("login", "status"), timeout=15)
-        if (
-            status.returncode
-            or "logged in using chatgpt" not in (status.stdout + status.stderr).lower()
-        ):
-            raise GenerationError("Run codex login and sign in with ChatGPT")
-
-    def run(self, args, *, cwd=None, prompt=None, timeout=180):
-        try:
-            return subprocess.run(
-                ["codex", *args],
-                cwd=cwd,
-                env=self.environment,
-                input=prompt,
-                stdin=subprocess.DEVNULL if prompt is None else None,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-            )
-        except FileNotFoundError as error:
-            raise GenerationError(
-                "Install the Codex CLI and make sure codex is on your path"
-            ) from error
-        except subprocess.TimeoutExpired as error:
-            raise GenerationError("The Codex CLI timed out") from error
-        except OSError as error:
-            raise GenerationError(
-                f"Could not run the Codex CLI: {error.strerror}"
-            ) from error
 
     def ask(self, stage: str, instructions: str, data: dict, schema: type[BaseModel]):
         started = perf_counter()
@@ -69,7 +73,7 @@ class LanguageModel:
                 schema_file.write_text(
                     json.dumps(schema.model_json_schema()), encoding="utf-8"
                 )
-                process = self.run(
+                process = run_codex(
                     (
                         "exec",
                         "--ephemeral",

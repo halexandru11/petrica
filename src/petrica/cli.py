@@ -8,7 +8,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from .model import EFFORTS, GenerationError, LanguageModel
+from .model import EFFORTS, GenerationError, LanguageModel, require_login
 from .runs import PET_CASES, evaluate, load_cases, record_run
 from .web import serve
 
@@ -64,6 +64,7 @@ def main() -> int:
         )
     args = parser.parse_args()
     try:
+        require_login()
         if args.command == "serve":
             serve(args.port, args.effort)
             return 0
