@@ -3,6 +3,7 @@
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import networkx as nx
 from pydantic import BaseModel, ConfigDict, Field
@@ -12,6 +13,15 @@ from .builder import Branches, BuildError, branching_pairs, build_bpmn
 from .model import GenerationError, LanguageModel
 
 REPAIR_ATTEMPTS = 2
+PROMPTS = Path(__file__).with_name("prompts")
+
+
+def instructions(*names: str) -> str:
+    """Join the shared context with the named prompt files from prompts/."""
+    parts = ("context", *names)
+    return "\n\n".join(
+        (PROMPTS / f"{name}.md").read_text(encoding="utf-8").strip() for name in parts
+    )
 
 
 class StructuredOutput(BaseModel):
@@ -72,15 +82,9 @@ def extract_entities(
 ) -> Entities:
     return model.ask(
         "entities_after_edit" if reviewed else "entities",
-        "Extract exactly one start event, each distinct activity, and all end events. "
-        "Events name states or triggers, not work. Give each activity one concise verb-led name. "
-        "Use a null precondition where none is stated. Keep the labels unique and use the same "
-        "activity for repeated execution."
-        + (
-            " Preserve the user's explicit activity and event names and edits."
-            if reviewed
-            else ""
-        ),
+        instructions("entities", "entities_edited")
+        if reviewed
+        else instructions("entities"),
         {"description": text},
         Entities,
     )
@@ -91,16 +95,7 @@ def prepare(model: LanguageModel, description: str) -> Review:
         raise GenerationError("Enter a process description with at least one step")
     rewritten = model.ask(
         "reformulate",
-        "Reformulate the possibly incomplete description as concise, readable process prose. "
-        "Make the single start trigger, order of steps, decisions, independent parallel work, "
-        "repetition and all termination points explicit. Preserve facts and distinguish parallel "
-        "work from alternatives. Fill only missing information needed for a coherent process. "
-        "Keep the scope to one instance, such as one order or one report. Delays caused by work "
-        "on another instance do not restart this instance. For optional work within a parallel "
-        "branch, identify the step that determines whether to do it and describe both the path "
-        "that does the work and the path that skips it. "
-        "For example, 'review the order and ship it if accepted' can end with an order rejected "
-        "outcome when the review fails. Return the resulting prose as text.",
+        instructions("reformulate"),
         {"description": description},
         Description,
     ).text
@@ -110,10 +105,7 @@ def prepare(model: LanguageModel, description: str) -> Review:
     try:
         integrated = model.ask(
             "integrate_names",
-            "Revise the description to incorporate the official names of every activity and start "
-            "and end event exactly as given. Use the names in the prose where those actions and states "
-            "occur, retaining order, branch conditions, repetition and termination. "
-            "Introduce no new activities. Return readable text for user review.",
+            instructions("integrate_names"),
             {"description": rewritten, "entities": entities.model_dump()},
             Description,
         ).text
@@ -186,29 +178,15 @@ def extract_dependencies(
     model: LanguageModel, description, entities, graph, names
 ) -> list[str]:
     payload = {"description": description, "entities": entities.model_dump()}
-    rules = (
-        "Extract all immediate dependencies using the exact names provided. A relation A → B "
-        "means B can execute immediately after A finishes, without an intervening activity on that "
-        "path. Include first tasks after the start, every branch and end, and feedback edges for "
-        "repetition within the same process instance. Preserve actor handoffs and do not invent "
-        "dependencies between independent branches. Use neither gateways nor transitive shortcuts. "
-        "A start can only be a source and an end can only be a target. Every activity must be on "
-        "a path from start to an end. If A is followed by B and C in parallel, and D follows both, "
-        "use A→B, A→C, B→D, C→D. If B can then be followed by optional work E before D, "
-        "include B→E, E→D and the skip edge B→D. Do not remove C→D."
-    )
     best_edges = []
     best_problems = None
     for attempt in range(REPAIR_ATTEMPTS + 1):
         try:
             output = model.ask(
                 "dependencies" if attempt == 0 else "repair_dependencies",
-                rules
+                instructions("dependencies")
                 if attempt == 0
-                else (
-                    rules
-                    + " Address the validation problems. Return the entire corrected list."
-                ),
+                else instructions("dependencies", "repair_dependencies"),
                 payload,
                 Dependencies,
             )
@@ -251,12 +229,7 @@ def classify_branches(model: LanguageModel, graph: nx.DiGraph, text: str) -> Bra
         return {}
     output = model.ask(
         "classify_branches",
-        "Classify each supplied pair of immediate successors in the context of its common source. "
-        "Return true when both successor branches may run independently in the same instance. "
-        "Return false for mutually exclusive alternatives, including doing or skipping work "
-        "after a decision, or repeating versus continuing. Optional work in one branch does "
-        "not make it exclusive with work that still occurs on an independent branch. Return "
-        "every supplied pair exactly once, with its source and exact names.",
+        instructions("classify_branches"),
         {
             "description": text,
             "pairs": [
