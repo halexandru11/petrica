@@ -1,0 +1,88 @@
+"""A loopback-only browser interface for the same workflow as the CLI."""
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+
+from .export import render_generation
+from .model import LanguageModel
+from .pipeline import Review, complete, prepare
+
+HOST = "127.0.0.1"
+PAGE = Path(__file__).with_name("index.html")
+
+
+def handler_for(effort: str):
+    class Handler(BaseHTTPRequestHandler):
+        def send_body(self, body: bytes, content_type: str, status: int = 200) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def send_json(self, payload: dict, status: int = 200) -> None:
+            body = json.dumps(payload, ensure_ascii=False).encode()
+            self.send_body(body, "application/json; charset=utf-8", status)
+
+        def local_request(self) -> bool:
+            address = f"{HOST}:{self.server.server_port}"
+            if (
+                self.headers.get("Host") != address
+                or self.headers.get("Origin", f"http://{address}")
+                != f"http://{address}"
+            ):
+                self.send_json({"problems": ["Open Petrica at its local address"]}, 403)
+                return False
+            return True
+
+        def do_GET(self) -> None:
+            if not self.local_request():
+                return
+            if self.path != "/":
+                self.send_error(404)
+                return
+            self.send_body(PAGE.read_bytes(), "text/html; charset=utf-8")
+
+        def do_POST(self) -> None:
+            if not self.local_request():
+                return
+            if self.path not in ("/reformulate", "/generate"):
+                self.send_error(404)
+                return
+            if self.headers.get_content_type() != "application/json":
+                self.send_json({"problems": ["Expected a JSON request"]}, 415)
+                return
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if not 0 < size <= 100_000:
+                    raise ValueError("The request is empty or too large")
+                payload = json.loads(self.rfile.read(size))
+                if not isinstance(payload, dict) or not isinstance(
+                    payload.get("text"), str
+                ):
+                    raise ValueError("Expected a text description")
+                text = payload["text"]
+                if self.path == "/reformulate":
+                    review = prepare(LanguageModel(effort), text)
+                    response = review.model_dump()
+                else:
+                    review = Review.model_validate(payload.get("review"))
+                    result = complete(LanguageModel(effort), review, text)
+                    response = render_generation(result, title="Petrica process")
+            except (ValueError, OSError) as error:
+                self.send_json({"problems": [str(error)]}, 400)
+                return
+            self.send_json(response)
+
+    return Handler
+
+
+def serve(port: int, effort: str) -> None:
+    with ThreadingHTTPServer((HOST, port), handler_for(effort)) as server:
+        print(f"Petrica is available at http://{HOST}:{server.server_port}", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
