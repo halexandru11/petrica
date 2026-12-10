@@ -126,13 +126,14 @@ def bpmn_xml(graph: nx.DiGraph, *, title: str, partial: bool = False) -> str:
         if name := data.get("name"):
             attrs["name"] = name
         if kind in GATEWAYS:
-            attrs["gatewayDirection"] = (
-                "Mixed"
-                if len(outgoing[node]) > 1 and len(incoming[node]) > 1
-                else "Diverging"
-                if len(outgoing[node]) > 1
-                else "Converging"
-            )
+            splits = len(outgoing[node]) > 1
+            joins = len(incoming[node]) > 1
+            if splits and joins:
+                attrs["gatewayDirection"] = "Mixed"
+            elif splits:
+                attrs["gatewayDirection"] = "Diverging"
+            else:
+                attrs["gatewayDirection"] = "Converging"
         current = element(process, f"bpmn:{kind}", **attrs)
         for flow_id in incoming[node]:
             element(current, "bpmn:incoming").text = flow_id

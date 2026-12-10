@@ -9,7 +9,6 @@ import networkx as nx
 from pydantic import BaseModel, ConfigDict, Field
 
 from .builder import Branches, BuildError, branching_pairs, build_bpmn
-
 from .model import GenerationError, LanguageModel
 
 REPAIR_ATTEMPTS = 2
@@ -175,43 +174,37 @@ def apply_dependencies(
 
 
 def extract_dependencies(
-    model: LanguageModel, description, entities, graph, names
+    model: LanguageModel,
+    text: str,
+    entities: Entities,
+    graph: nx.DiGraph,
+    names: dict[str, str],
 ) -> list[str]:
-    payload = {"description": description, "entities": entities.model_dump()}
-    best_edges = []
-    best_problems = None
-    for attempt in range(REPAIR_ATTEMPTS + 1):
-        try:
-            output = model.ask(
-                "dependencies" if attempt == 0 else "repair_dependencies",
-                instructions("dependencies")
-                if attempt == 0
-                else instructions("dependencies", "repair_dependencies"),
-                payload,
-                Dependencies,
-            )
-        except GenerationError as error:
-            graph.clear_edges()
-            graph.add_edges_from(best_edges)
-            return [*(best_problems or []), str(error)]
-        problems = apply_dependencies(graph, names, output)
+    """Add the extracted dependencies to graph and return any remaining problems.
+
+    While validation fails, the model gets its previous answer and the problems,
+    up to REPAIR_ATTEMPTS times. The graph keeps the last answer.
+    """
+    payload = {"description": text, "entities": entities.model_dump()}
+    output = model.ask(
+        "dependencies", instructions("dependencies"), payload, Dependencies
+    )
+    problems = apply_dependencies(graph, names, output)
+    for _ in range(REPAIR_ATTEMPTS):
         if not problems:
-            return []
-        if best_problems is None or (len(problems), -len(graph.edges)) < (
-            len(best_problems),
-            -len(best_edges),
-        ):
-            best_problems = problems
-            best_edges = list(graph.edges)
-        payload = {
-            "description": description,
-            "entities": entities.model_dump(),
+            break
+        payload |= {
             "previous_output": output.model_dump(),
             "validation_problems": problems,
         }
-    graph.clear_edges()
-    graph.add_edges_from(best_edges)
-    return best_problems or []
+        output = model.ask(
+            "repair_dependencies",
+            instructions("dependencies", "repair_dependencies"),
+            payload,
+            Dependencies,
+        )
+        problems = apply_dependencies(graph, names, output)
+    return problems
 
 
 def classify_branches(model: LanguageModel, graph: nx.DiGraph, text: str) -> Branches:
@@ -256,28 +249,30 @@ def classify_branches(model: LanguageModel, graph: nx.DiGraph, text: str) -> Bra
 
 
 def complete(model: LanguageModel, review: Review, edited_text: str) -> Generation:
-    result = Generation(
-        reformulation=review.text,
-        reviewed_text=edited_text.strip(),
-        problems=list(review.problems),
-    )
+    """Generate BPMN from the reviewed text.
+
+    Validation problems stop before gateway construction. Model and builder
+    errors stop the remaining stages. In both cases the result keeps the graph
+    built so far, so a partial diagram can be drawn.
+    """
+    text = edited_text.strip()
     entities = review.entities
-    graph, names, problems = dependency_graph(entities)
-    result.graph = graph
+    graph, names, entity_problems = dependency_graph(entities)
+    result = Generation(graph, list(review.problems), review.text, text)
     try:
-        if not result.reviewed_text:
+        if not text:
             raise GenerationError("The reviewed description was empty")
-        if result.reviewed_text != review.text:
-            entities = extract_entities(model, result.reviewed_text, reviewed=True)
-            graph, names, problems = dependency_graph(entities)
-            result.graph = graph
-        problems.extend(
-            extract_dependencies(model, result.reviewed_text, entities, graph, names)
+        if text != review.text:
+            entities = extract_entities(model, text, reviewed=True)
+            result.graph, names, entity_problems = dependency_graph(entities)
+        result.problems += entity_problems
+        dependency_problems = extract_dependencies(
+            model, text, entities, result.graph, names
         )
-        result.problems.extend(problems)
-        if not problems:
-            branches = classify_branches(model, graph, result.reviewed_text)
-            result.graph = build_bpmn(graph, names[entities.start], branches)
+        result.problems += dependency_problems
+        if not entity_problems and not dependency_problems:
+            branches = classify_branches(model, result.graph, text)
+            result.graph = build_bpmn(result.graph, names[entities.start], branches)
     except (GenerationError, BuildError) as error:
         result.problems.append(str(error))
     return result

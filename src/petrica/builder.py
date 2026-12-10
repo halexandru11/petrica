@@ -1,4 +1,13 @@
-"""Gateway discovery and loop reconstruction from a dependency graph."""
+"""Gateway discovery and loop reconstruction from a dependency graph.
+
+This follows section 3 of the Nala2BPMN technical report:
+https://github.com/NourEldin-Ali/NaLa2BPMN/blob/d5963d09db4d8ad4833a5c2ffae6dcda7e4b3c9e/Nala2BPMN___technical_report.pdf
+
+build_bpmn runs its three steps: loop filtering (3.1), split and join
+discovery (3.2, Algorithms 1-5), and loop construction (3.3, Algorithms 6-9).
+Comments name the report's algorithm and line numbers where a function
+implements them, and say where Petrica deviates.
+"""
 
 from collections import defaultdict
 from collections.abc import Callable
@@ -20,13 +29,18 @@ class BuildError(ValueError):
 
 
 def branching_pairs(graph: nx.DiGraph):
+    """Yield pairs of immediate successors needing a branching relation (Def. 4)."""
     for source in graph:
         for first, second in combinations(sorted(graph.successors(source)), 2):
             yield source, first, second
 
 
 def filter_loops(graph: nx.DiGraph, start: str) -> set[Edge]:
-    """Cut the edge returning to each cycle entry reachable from outside the cycle."""
+    """Return the looping edges (section 3.1, Definition 6).
+
+    A cycle's looping edge is the edge into the vertex where a path from the
+    start first enters the cycle, without visiting other cycle vertices.
+    """
     back_edges = set()
     for cycle in nx.simple_cycles(graph):
         for index, entry in enumerate(cycle):
@@ -37,8 +51,13 @@ def filter_loops(graph: nx.DiGraph, start: str) -> set[Edge]:
 
 
 def longest_first_edges(graph: nx.DiGraph, start: str) -> list[Edge]:
-    # The first visit to an edge is on the longest path that contains it.
-    # A longest prefix and suffix give that path without enumerating all paths.
+    """Order the edges of the acyclic graph as OrderedDF does (Algorithm 1, line 5).
+
+    The report walks all paths from the start, longest first, and lists each
+    edge on its first visit. That visit is on the longest path containing the
+    edge. A longest prefix and suffix give that path without enumerating all
+    paths. Ties use the lexical order of the paths.
+    """
     order = list(nx.topological_sort(graph))
     prefixes = {start: (start,)}
     suffixes = {}
@@ -66,6 +85,12 @@ def longest_first_edges(graph: nx.DiGraph, start: str) -> list[Edge]:
 
 
 def merge_loops(dag: nx.DiGraph, back_edges: set[Edge]):
+    """Group looping edges into (sources, targets) blocks (Algorithms 6 and 7).
+
+    Algorithm 6 merges edges with the same source whose targets have the same
+    successors. Algorithm 7 then merges groups with the same targets whose
+    sources have the same predecessors.
+    """
     by_source = defaultdict(set)
     for source, target in sorted(back_edges):
         by_source[source, frozenset(dag.successors(target))].add(target)
@@ -79,6 +104,11 @@ def merge_loops(dag: nx.DiGraph, back_edges: set[Edge]):
 
 
 class GatewayBuilder:
+    """The BPMN model M while Algorithms 1-5 and 8-9 add gateways to it.
+
+    The model starts with the activities and events and no flows.
+    """
+
     def __init__(self, dependency: nx.DiGraph, branches: Branches):
         self.model = nx.create_empty_copy(dependency)
         self.branches = branches
@@ -97,6 +127,7 @@ class GatewayBuilder:
         return self.model.nodes[node]["kind"]
 
     def reaches_entities(self, node: str, *, reverse: bool = False) -> set[str]:
+        """Return TSucc, or TPred with reverse (Definition 5), for a node of M."""
         if self.kind(node) not in GATEWAYS:
             return {node}
         neighbors = (
@@ -109,6 +140,21 @@ class GatewayBuilder:
     def insert_split(
         self, parent: str, current: str, target: str, parallel: IsParallel
     ) -> str:
+        """Add a split to target after parent, and return the split that gets it.
+
+        current is the existing successor of parent. This implements
+        AddSplitGateways (Algorithm 2) and AddRecursiveSplitGateway
+        (Algorithm 3). When the activities reached through current all have
+        the same branching relation to target, target joins current if current
+        is a split of that type (Algorithm 3, lines 4-6). Otherwise a new
+        gateway goes between parent and current (Algorithm 2, lines 3-7, and
+        Algorithm 3, lines 7-18). When the relations differ, the split
+        recurses into the one branch that differs (Algorithm 3, lines 19-24).
+
+        Petrica deviation: when several branches differ, all of them with the
+        opposite relation, they are first grouped under a new gateway of
+        current's type. The report does not cover this case.
+        """
         children = list(self.model.successors(current))
         is_split = self.kind(current) in GATEWAYS and len(children) > 1
 
@@ -151,6 +197,17 @@ class GatewayBuilder:
         )
 
     def add_dependency(self, source: str, target: str) -> None:
+        """Add one ordered dependency (Algorithm 1, lines 6-15).
+
+        A source with no outgoing flow connects directly. Otherwise a split is
+        added first. A target with no incoming flow connects directly.
+        Otherwise a join is added.
+
+        Petrica deviation: the report types a join after the last split added,
+        its gateway reference GR. Petrica uses the nearest split that is an
+        ancestor of the new branch and also reaches the target's existing
+        predecessor.
+        """
         previous = next(iter(self.model.predecessors(target)), None)
         current = next(iter(self.model.successors(source)), None)
         if current is None:
@@ -185,6 +242,16 @@ class GatewayBuilder:
         raise BuildError(f"No common split for the paths joining at {target}")
 
     def insert_join(self, source: str, current: str, target: str, split: str) -> None:
+        """Join source with current before target, using split's gateway type.
+
+        This implements AddJoinGateways (Algorithm 4) and
+        AddNestingJoinGateway (Algorithm 5). If current is a join whose
+        predecessors all come from split and it has split's type, source joins
+        it (Algorithm 5, lines 3-5). If only some predecessors come from split,
+        a new join gathers them (lines 16-22), or the join recurses into the
+        single one (lines 23-32). Otherwise a new join goes between current
+        and target (Algorithm 4, lines 3-7, and Algorithm 5, lines 6-15).
+        """
         predecessors = list(self.model.predecessors(current))
         kind = self.kind(split)
         if self.kind(current) in GATEWAYS and len(predecessors) > 1:
@@ -211,6 +278,12 @@ class GatewayBuilder:
         self.model.add_edges_from([(current, join), (source, join), (join, target)])
 
     def add_loops(self, loops) -> None:
+        """Connect each loop's source block back to its target block (Algorithm 9).
+
+        An exclusive gateway is added after the source block if it already has
+        outgoing flows, and before the target block if it already has incoming
+        flows. Loops sharing a source or target block reuse those gateways.
+        """
         planned = [
             (self.loop_exit(sources), self.loop_entry(targets))
             for sources, targets in loops
@@ -238,6 +311,12 @@ class GatewayBuilder:
             self.model.add_edge(splits[source], joins[target])
 
     def loop_exit(self, sources: list[str]) -> str:
+        """Return the source block of a loop (Algorithm 9, line 3).
+
+        Several sources need a common join. If none exists and the sources
+        have no outgoing flows, the block is completed with a join of the same
+        type as their lowest common split (Algorithm 8, lines 3-6).
+        """
         if len(sources) == 1:
             return sources[0]
         members = set(sources)
@@ -264,6 +343,12 @@ class GatewayBuilder:
         raise BuildError(f"Cannot complete the loop block from {', '.join(sources)}")
 
     def loop_entry(self, targets: list[str]) -> str:
+        """Return the target block of a loop (Algorithm 9, line 4).
+
+        Several targets need a common split. If none exists and the targets
+        have no incoming flows, a temporary node splits to each target and is
+        then removed (Algorithm 8, lines 7-11).
+        """
         if len(targets) == 1:
             return targets[0]
         members = set(targets)
@@ -293,6 +378,7 @@ class GatewayBuilder:
 
 
 def build_bpmn(dependency: nx.DiGraph, start: str, branches: Branches) -> nx.DiGraph:
+    """Build the BPMN model from a dependency graph and its branching relations."""
     back_edges = filter_loops(dependency, start)
     dag = dependency.copy()
     dag.remove_edges_from(back_edges)
@@ -306,7 +392,9 @@ def build_bpmn(dependency: nx.DiGraph, start: str, branches: Branches) -> nx.DiG
     for source, target in longest_first_edges(dag, start):
         builder.add_dependency(source, target)
     builder.add_loops(merge_loops(dag, back_edges))
-    # Collapsing gateway-only paths must yield the original immediate dependencies.
+    # Petrica addition: check that the gateways preserve the dependency graph.
+    # Following gateway-only paths from each node must reach exactly its
+    # immediate successors in the dependency graph.
     for source in dependency:
         targets = set()
         visited = set()
