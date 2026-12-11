@@ -49,4 +49,6 @@ class CodexModelTests(unittest.TestCase):
                     Description,
                 )
         self.assertEqual(output.text, "Request submitted")
-        self.assertEqual(model.calls[0]["usage"]["input_tokens"], 100)
+        self.assertEqual(
+            model.calls[0].get("usage"), {"input_tokens": 100, "output_tokens": 8}
+        )

@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 from time import perf_counter
+from typing import Any, NotRequired, TypedDict, TypeVar
 
 from pydantic import BaseModel
 
@@ -17,7 +18,32 @@ class GenerationError(ValueError):
     pass
 
 
-def run_codex(args, *, cwd=None, prompt=None, timeout=180):
+Output = TypeVar("Output", bound=BaseModel)
+
+
+class Usage(TypedDict):
+    input_tokens: int
+    output_tokens: int
+
+
+class Call(TypedDict):
+    """The record of one model call, saved in run.json."""
+
+    stage: str
+    model: str
+    usage: NotRequired[Usage]
+    output: NotRequired[dict[str, Any]]
+    error: NotRequired[str]
+    seconds: NotRequired[float]
+
+
+def run_codex(
+    args: tuple[str, ...],
+    *,
+    cwd: Path | None = None,
+    prompt: str | None = None,
+    timeout: float = 180,
+) -> subprocess.CompletedProcess[str]:
     # Without API keys in its environment, Codex uses the ChatGPT sign-in.
     environment = dict(os.environ)
     for name in ("OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"):
@@ -56,11 +82,17 @@ def require_login() -> None:
 class LanguageModel:
     def __init__(self, effort: str):
         self.effort = effort
-        self.calls = []
+        self.calls: list[Call] = []
 
-    def ask(self, stage: str, instructions: str, data: dict, schema: type[BaseModel]):
+    def ask(
+        self,
+        stage: str,
+        instructions: str,
+        data: dict[str, Any],
+        schema: type[Output],
+    ) -> Output:
         started = perf_counter()
-        call = {"stage": stage, "model": MODEL}
+        call: Call = {"stage": stage, "model": MODEL}
         self.calls.append(call)
         prompt = (
             f"{instructions}\n\nInput JSON:\n{json.dumps(data, ensure_ascii=False)}"
@@ -110,7 +142,7 @@ class LanguageModel:
                     cwd=work,
                     prompt=prompt,
                 )
-                errors = []
+                errors: list[str] = []
                 for line in process.stdout.splitlines():
                     try:
                         event = json.loads(line)

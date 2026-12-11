@@ -1,36 +1,48 @@
+from collections.abc import Iterable
 import unittest
-
-import networkx as nx
 
 from petrica.builder import (
     EXCLUSIVE,
     PARALLEL,
+    Branches,
+    Graph,
     branching_pairs,
     build_bpmn,
     filter_loops,
     merge_loops,
+    new_graph,
 )
 
 
-def dependency(edges: str, ends: str):
-    graph = nx.DiGraph(map(tuple, edges.split()))
-    nx.set_node_attributes(graph, "task", "kind")
+def dependency(edges: str, ends: str) -> Graph:
+    graph = new_graph()
+    for source, target in edges.split():
+        graph.add_edge(source, target)
+    for node in graph:
+        graph.nodes[node]["kind"] = "task"
     graph.nodes["s"]["kind"] = "startEvent"
     for end in ends:
         graph.nodes[end]["kind"] = "endEvent"
     return graph
 
 
-def branches(graph, parallel=()):
-    parallel = {frozenset(pair) for pair in parallel}
+def branches(graph: Graph, parallel: Iterable[str] = ()) -> Branches:
+    pairs = {frozenset(pair) for pair in parallel}
     return {
-        (source, frozenset((first, second))): frozenset((first, second)) in parallel
+        (source, frozenset((first, second))): frozenset((first, second)) in pairs
         for source, first, second in branching_pairs(graph)
     }
 
 
 class BuilderTests(unittest.TestCase):
-    def assert_gateway(self, model, node, kind, before, after):
+    def assert_gateway(
+        self,
+        model: Graph,
+        node: str,
+        kind: str,
+        before: Iterable[str],
+        after: Iterable[str],
+    ) -> None:
         self.assertEqual(model.nodes[node]["kind"], kind)
         self.assertEqual(set(model.predecessors(node)), set(before))
         self.assertEqual(set(model.successors(node)), set(after))

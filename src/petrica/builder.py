@@ -10,8 +10,9 @@ implements them, and say where Petrica deviates.
 """
 
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from itertools import combinations
+from typing import TypeAlias
 
 import networkx as nx
 
@@ -19,29 +20,36 @@ PARALLEL = "parallelGateway"
 EXCLUSIVE = "exclusiveGateway"
 GATEWAYS = {PARALLEL, EXCLUSIVE}
 
+# The networkx stubs are generic, but the runtime class is not subscriptable.
+Graph: TypeAlias = "nx.DiGraph[str]"
 Edge = tuple[str, str]
 Branches = dict[tuple[str, frozenset[str]], bool]
 IsParallel = Callable[[str, str], bool]
+Loop = tuple[list[str], list[str]]
 
 
 class BuildError(ValueError):
     pass
 
 
-def branching_pairs(graph: nx.DiGraph):
+def new_graph() -> Graph:
+    return nx.DiGraph()
+
+
+def branching_pairs(graph: Graph) -> Iterator[tuple[str, str, str]]:
     """Yield pairs of immediate successors needing a branching relation (Def. 4)."""
     for source in graph:
         for first, second in combinations(sorted(graph.successors(source)), 2):
             yield source, first, second
 
 
-def filter_loops(graph: nx.DiGraph, start: str) -> set[Edge]:
+def filter_loops(graph: Graph, start: str) -> set[Edge]:
     """Return the looping edges (section 3.1, Definition 6).
 
     A cycle's looping edge is the edge into the vertex where a path from the
     start first enters the cycle, without visiting other cycle vertices.
     """
-    back_edges = set()
+    back_edges: set[Edge] = set()
     for cycle in nx.simple_cycles(graph):
         for index, entry in enumerate(cycle):
             outside = graph.subgraph(set(graph) - (set(cycle) - {entry}))
@@ -50,7 +58,7 @@ def filter_loops(graph: nx.DiGraph, start: str) -> set[Edge]:
     return back_edges
 
 
-def longest_first_edges(graph: nx.DiGraph, start: str) -> list[Edge]:
+def longest_first_edges(graph: Graph, start: str) -> list[Edge]:
     """Order the edges of the acyclic graph as OrderedDF does (Algorithm 1, line 5).
 
     The report walks all paths from the start, longest first, and lists each
@@ -59,10 +67,10 @@ def longest_first_edges(graph: nx.DiGraph, start: str) -> list[Edge]:
     paths. Ties use the lexical order of the paths.
     """
     order = list(nx.topological_sort(graph))
-    prefixes = {start: (start,)}
-    suffixes = {}
+    prefixes: dict[str, tuple[str, ...]] = {start: (start,)}
+    suffixes: dict[str, tuple[str, ...]] = {}
 
-    def path_key(path):
+    def path_key(path: tuple[str, ...]) -> tuple[int, tuple[str, ...]]:
         return -len(path), path
 
     for node in order:
@@ -84,17 +92,19 @@ def longest_first_edges(graph: nx.DiGraph, start: str) -> list[Edge]:
     )
 
 
-def merge_loops(dag: nx.DiGraph, back_edges: set[Edge]):
+def merge_loops(dag: Graph, back_edges: set[Edge]) -> list[Loop]:
     """Group looping edges into (sources, targets) blocks (Algorithms 6 and 7).
 
     Algorithm 6 merges edges with the same source whose targets have the same
     successors. Algorithm 7 then merges groups with the same targets whose
     sources have the same predecessors.
     """
-    by_source = defaultdict(set)
+    by_source: defaultdict[tuple[str, frozenset[str]], set[str]] = defaultdict(set)
     for source, target in sorted(back_edges):
         by_source[source, frozenset(dag.successors(target))].add(target)
-    by_target = defaultdict(set)
+    by_target: defaultdict[tuple[frozenset[str], frozenset[str]], set[str]] = (
+        defaultdict(set)
+    )
     for (source, _), targets in by_source.items():
         by_target[frozenset(targets), frozenset(dag.predecessors(source))].add(source)
     return [
@@ -109,8 +119,8 @@ class GatewayBuilder:
     The model starts with the activities and events and no flows.
     """
 
-    def __init__(self, dependency: nx.DiGraph, branches: Branches):
-        self.model = nx.create_empty_copy(dependency)
+    def __init__(self, dependency: Graph, branches: Branches):
+        self.model: Graph = nx.create_empty_copy(dependency)
         self.branches = branches
         self.gateway_count = 0
 
@@ -133,7 +143,7 @@ class GatewayBuilder:
         neighbors = (
             self.model.predecessors(node) if reverse else self.model.successors(node)
         )
-        return set().union(
+        return set[str]().union(
             *(self.reaches_entities(n, reverse=reverse) for n in neighbors)
         )
 
@@ -160,7 +170,7 @@ class GatewayBuilder:
 
         # A join can be a branch endpoint. Treat it as the first activity
         # reached through that join when looking up the branching relation.
-        def relations(node):
+        def relations(node: str) -> set[bool]:
             return {parallel(leaf, target) for leaf in self.reaches_entities(node)}
 
         current_relations = relations(current)
@@ -214,7 +224,7 @@ class GatewayBuilder:
             new_source = source
         else:
 
-            def parallel(first, second):
+            def parallel(first: str, second: str) -> bool:
                 key = source, frozenset((first, second))
                 if key not in self.branches:
                     raise BuildError(
@@ -277,7 +287,7 @@ class GatewayBuilder:
         self.model.remove_edge(current, target)
         self.model.add_edges_from([(current, join), (source, join), (join, target)])
 
-    def add_loops(self, loops) -> None:
+    def add_loops(self, loops: list[Loop]) -> None:
         """Connect each loop's source block back to its target block (Algorithm 9).
 
         An exclusive gateway is added after the source block if it already has
@@ -288,7 +298,8 @@ class GatewayBuilder:
             (self.loop_exit(sources), self.loop_entry(targets))
             for sources, targets in loops
         ]
-        splits, joins = {}, {}
+        splits: dict[str, str] = {}
+        joins: dict[str, str] = {}
         for source, target in planned:
             if source not in splits:
                 existing = list(self.model.successors(source))
@@ -330,7 +341,7 @@ class GatewayBuilder:
             raise BuildError(
                 f"Cannot find a common exit for the loop from {', '.join(sources)}"
             )
-        common = set.intersection(*(nx.ancestors(self.model, node) for node in sources))
+        common = set[str].intersection(*(nx.ancestors(self.model, node) for node in sources))
         for node in reversed(list(nx.topological_sort(self.model))):
             if (
                 node in common
@@ -363,7 +374,7 @@ class GatewayBuilder:
             pair for (_, pair), is_parallel in self.branches.items() if is_parallel
         }
 
-        def parallel(first, second):
+        def parallel(first: str, second: str) -> bool:
             return frozenset((first, second)) in parallel_pairs
 
         anchor = self.gateway(EXCLUSIVE)
@@ -377,7 +388,7 @@ class GatewayBuilder:
         return entry
 
 
-def build_bpmn(dependency: nx.DiGraph, start: str, branches: Branches) -> nx.DiGraph:
+def build_bpmn(dependency: Graph, start: str, branches: Branches) -> Graph:
     """Build the BPMN model from a dependency graph and its branching relations."""
     back_edges = filter_loops(dependency, start)
     dag = dependency.copy()
@@ -396,8 +407,8 @@ def build_bpmn(dependency: nx.DiGraph, start: str, branches: Branches) -> nx.DiG
     # Following gateway-only paths from each node must reach exactly its
     # immediate successors in the dependency graph.
     for source in dependency:
-        targets = set()
-        visited = set()
+        targets: set[str] = set()
+        visited: set[str] = set()
         queue = list(builder.model.successors(source))
         while queue:
             target = queue.pop()

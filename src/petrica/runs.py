@@ -8,10 +8,11 @@ from pathlib import Path
 import re
 import shutil
 from time import perf_counter
+from typing import Any, TypedDict
 from urllib.request import urlopen
 
-from .export import render_generation
-from .model import MODEL, LanguageModel
+from .export import Rendered, Status, render_generation
+from .model import MODEL, Call, LanguageModel
 from .pipeline import PROMPTS, Generation, complexity, generate
 
 PET_COMMIT = "1eb6a13ae93e844783a5db9aaf940f5a0f587154"
@@ -29,7 +30,24 @@ RATINGS = (
 )
 
 
-def dump_json(path: Path, data) -> None:
+class Report(TypedDict):
+    """The contents of run.json."""
+
+    status: Status
+    diagram: str | None
+    problems: list[str]
+    model: str
+    provider: str
+    effort: str
+    generation_seconds: float
+    input_tokens: int
+    output_tokens: int
+    calls_with_token_usage: int
+    complexity: dict[str, int] | None
+    calls: list[Call]
+
+
+def dump_json(path: Path, data: object) -> None:
     path.write_text(
         json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
@@ -49,7 +67,7 @@ def record_run(
     title: str,
     model: LanguageModel,
     edit: Callable[[str], str] = str,
-) -> dict:
+) -> Report:
     folder.mkdir(parents=True)
     (folder / "description.txt").write_text(text, encoding="utf-8")
     started = perf_counter()
@@ -66,22 +84,28 @@ def record_run(
 
 
 def save_result(
-    folder: Path, title: str, result: Generation, effort: str, calls, elapsed: float
-) -> dict:
+    folder: Path,
+    title: str,
+    result: Generation,
+    effort: str,
+    calls: list[Call],
+    elapsed: float,
+) -> Report:
     for name, value in (
         ("reformulated", result.reformulation),
         ("reviewed", result.reviewed_text),
     ):
         if value:
             (folder / f"{name}.txt").write_text(value + "\n", encoding="utf-8")
-    rendered = render_generation(result, title)
-    xml = rendered.pop("xml")
-    diagram = rendered["diagram"]
-    if diagram:
+    rendered: Rendered = render_generation(result, title)
+    diagram, xml = rendered["diagram"], rendered["xml"]
+    if diagram and xml:
         (folder / diagram).write_text(xml, encoding="utf-8")
     usages = [call["usage"] for call in calls if "usage" in call]
-    report = {
-        **rendered,
+    report: Report = {
+        "status": rendered["status"],
+        "diagram": diagram,
+        "problems": rendered["problems"],
         "model": MODEL,
         "provider": "codex-cli",
         "effort": effort,
@@ -102,18 +126,12 @@ def load_cases(dataset: Path | None, cases: list[str]) -> dict[str, tuple[str, s
             documents = json.load(response)["documents"]
     else:
         documents = json.loads(dataset.read_text(encoding="utf-8"))["documents"]
-    result = {}
+    result: dict[str, tuple[str, str]] = {}
     for case in cases:
-        key, document = next(
-            (
-                (key, doc)
-                for key, doc in documents.items()
-                if key.startswith(f"{case} - ")
-            ),
-            (None, None),
-        )
-        if document is None:
+        key = next((key for key in documents if key.startswith(f"{case} - ")), None)
+        if key is None:
             raise ValueError(f"The PET dataset does not contain case {case}")
+        document = documents[key]
         sentences = [
             " ".join(token["word"] for token in sentence["words"])
             for sentence in document["sentences"]
@@ -126,7 +144,7 @@ def load_cases(dataset: Path | None, cases: list[str]) -> dict[str, tuple[str, s
     return result
 
 
-def write_csv(path: Path, fields: list[str], rows: list[dict]) -> None:
+def write_csv(path: Path, fields: list[str], rows: list[dict[str, Any]]) -> None:
     with path.open("w", newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(file, fields)
         writer.writeheader()
@@ -138,7 +156,7 @@ def evaluate(
     cases: dict[str, tuple[str, str]],
     model: LanguageModel,
     dataset: Path | None,
-):
+) -> None:
     settings = {
         "source": PET_URL if dataset is None else str(dataset.resolve()),
         "model": MODEL,
@@ -159,14 +177,15 @@ def evaluate(
     else:
         folder.mkdir(parents=True, exist_ok=True)
         dump_json(settings_file, settings)
-    summaries, review = [], []
+    summaries: list[dict[str, Any]] = []
+    review: list[dict[str, str]] = []
     for case, (title, text) in cases.items():
-        candidates = []
+        candidates: list[tuple[int, Path, str]] = []
         for attempt in (1, 2):
             relative = Path(case) / f"run-{attempt}"
             run_file = folder / relative / "run.json"
             if run_file.is_file():
-                report = json.loads(run_file.read_text(encoding="utf-8"))
+                report: Report = json.loads(run_file.read_text(encoding="utf-8"))
                 print(f"{case} run {attempt}: {report['status']} (recorded)")
             else:
                 # A folder without run.json was interrupted. Run it again.
@@ -189,7 +208,7 @@ def evaluate(
                     **metrics,
                 }
             )
-            if report["status"] == "success":
+            if report["status"] == "success" and report["diagram"]:
                 candidates.append((sum(metrics.values()), relative, report["diagram"]))
         if candidates:
             _, selected, diagram = min(candidates, key=lambda row: row[0])

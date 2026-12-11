@@ -1,8 +1,9 @@
 """A loopback-only browser interface for the same workflow as the CLI."""
 
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 import json
 from pathlib import Path
+from typing import Any, cast
 
 from .export import render_generation
 from .model import LanguageModel
@@ -12,7 +13,7 @@ HOST = "127.0.0.1"
 PAGE = Path(__file__).with_name("index.html")
 
 
-def handler_for(effort: str):
+def handler_for(effort: str) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         def send_body(self, body: bytes, content_type: str, status: int = 200) -> None:
             self.send_response(status)
@@ -22,12 +23,13 @@ def handler_for(effort: str):
             self.end_headers()
             self.wfile.write(body)
 
-        def send_json(self, payload: dict, status: int = 200) -> None:
+        def send_json(self, payload: object, status: int = 200) -> None:
             body = json.dumps(payload, ensure_ascii=False).encode()
             self.send_body(body, "application/json; charset=utf-8", status)
 
         def local_request(self) -> bool:
-            address = f"{HOST}:{self.server.server_port}"
+            port = cast(HTTPServer, self.server).server_port
+            address = f"{HOST}:{port}"
             if (
                 self.headers.get("Host") != address
                 or self.headers.get("Origin", f"http://{address}")
@@ -58,12 +60,14 @@ def handler_for(effort: str):
                 size = int(self.headers.get("Content-Length", 0))
                 if not 0 < size <= 100_000:
                     raise ValueError("The request is empty or too large")
-                payload = json.loads(self.rfile.read(size))
-                if not isinstance(payload, dict) or not isinstance(
-                    payload.get("text"), str
-                ):
+                payload: object = json.loads(self.rfile.read(size))
+                if not isinstance(payload, dict):
                     raise ValueError("Expected a text description")
-                text = payload["text"]
+                payload = cast(dict[str, Any], payload)
+                text = payload.get("text")
+                if not isinstance(text, str):
+                    raise ValueError("Expected a text description")
+                response: object
                 if self.path == "/reformulate":
                     review = prepare(LanguageModel(effort), text)
                     response = review.model_dump()

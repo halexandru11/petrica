@@ -4,11 +4,19 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import networkx as nx
 from pydantic import BaseModel, ConfigDict, Field
 
-from .builder import Branches, BuildError, branching_pairs, build_bpmn
+from .builder import (
+    Branches,
+    BuildError,
+    Graph,
+    branching_pairs,
+    build_bpmn,
+    new_graph,
+)
 from .model import GenerationError, LanguageModel
 
 REPAIR_ATTEMPTS = 2
@@ -70,8 +78,8 @@ class Review(StructuredOutput):
 
 @dataclass
 class Generation:
-    graph: nx.DiGraph = field(default_factory=nx.DiGraph)
-    problems: list[str] = field(default_factory=list)
+    graph: Graph = field(default_factory=new_graph)
+    problems: list[str] = field(default_factory=list[str])
     reformulation: str = ""
     reviewed_text: str = ""
 
@@ -117,10 +125,10 @@ def prepare(model: LanguageModel, description: str) -> Review:
 
 def dependency_graph(
     entities: Entities,
-) -> tuple[nx.DiGraph, dict[str, str], list[str]]:
-    graph = nx.DiGraph()
-    names = {}
-    problems = []
+) -> tuple[Graph, dict[str, str], list[str]]:
+    graph = new_graph()
+    names: dict[str, str] = {}
+    problems: list[str] = []
     items = [
         ("startEvent", entities.start),
         *(("task", activity.name) for activity in entities.activities),
@@ -141,10 +149,10 @@ def dependency_graph(
 
 
 def apply_dependencies(
-    graph: nx.DiGraph, names: dict[str, str], output: Dependencies
+    graph: Graph, names: dict[str, str], output: Dependencies
 ) -> list[str]:
     graph.clear_edges()
-    problems = []
+    problems: list[str] = []
     for edge in output.relations:
         source, target = names.get(edge.source), names.get(edge.target)
         if source is None or target is None:
@@ -158,8 +166,8 @@ def apply_dependencies(
             problems.append(f"Invalid event dependency: {edge.source} → {edge.target}")
         else:
             graph.add_edge(source, target)
-    starts = [node for node, kind in graph.nodes(data="kind") if kind == "startEvent"]
-    ends = [node for node, kind in graph.nodes(data="kind") if kind == "endEvent"]
+    starts = [node for node in graph if graph.nodes[node]["kind"] == "startEvent"]
+    ends = [node for node in graph if graph.nodes[node]["kind"] == "endEvent"]
     if len(starts) == 1 and ends:
         reachable = nx.descendants(graph, starts[0]) | set(starts)
         can_finish = set(ends).union(*(nx.ancestors(graph, node) for node in ends))
@@ -177,7 +185,7 @@ def extract_dependencies(
     model: LanguageModel,
     text: str,
     entities: Entities,
-    graph: nx.DiGraph,
+    graph: Graph,
     names: dict[str, str],
 ) -> list[str]:
     """Add the extracted dependencies to graph and return any remaining problems.
@@ -185,7 +193,10 @@ def extract_dependencies(
     While validation fails, the model gets its previous answer and the problems,
     up to REPAIR_ATTEMPTS times. The graph keeps the last answer.
     """
-    payload = {"description": text, "entities": entities.model_dump()}
+    payload: dict[str, Any] = {
+        "description": text,
+        "entities": entities.model_dump(),
+    }
     output = model.ask(
         "dependencies", instructions("dependencies"), payload, Dependencies
     )
@@ -207,8 +218,8 @@ def extract_dependencies(
     return problems
 
 
-def classify_branches(model: LanguageModel, graph: nx.DiGraph, text: str) -> Branches:
-    def label(node):
+def classify_branches(model: LanguageModel, graph: Graph, text: str) -> Branches:
+    def label(node: str) -> str:
         return graph.nodes[node]["name"]
 
     pairs = {
@@ -233,7 +244,7 @@ def classify_branches(model: LanguageModel, graph: nx.DiGraph, text: str) -> Bra
         },
         Classifications,
     )
-    result = {}
+    result: Branches = {}
     for pair in output.pairs:
         key = pairs.get((pair.source, frozenset((pair.first, pair.second))))
         if key is None or key in result:
@@ -295,8 +306,8 @@ def generate(
     return complete(model, reviewed, edited_text)
 
 
-def complexity(graph: nx.DiGraph) -> dict[str, int]:
-    counts = Counter(kind for _, kind in graph.nodes(data="kind"))
+def complexity(graph: Graph) -> dict[str, int]:
+    counts = Counter[str](graph.nodes[node]["kind"] for node in graph)
     return {
         "activities": counts["task"],
         "sequence_flows": len(graph.edges),

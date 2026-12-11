@@ -31,4 +31,7 @@ The [paper](https://www.researchgate.net/publication/385975744_A_Decomposed_Hybr
 
 ```sh
 uv run python -m unittest discover -s tests
+uv run pyright
 ```
+
+Pyright checks `src` and `tests` in strict mode. Every function needs parameter and return annotations.
