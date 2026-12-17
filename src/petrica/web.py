@@ -3,7 +3,9 @@
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 import json
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
+
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from .export import render_generation
 from .model import LanguageModel
@@ -11,6 +13,32 @@ from .pipeline import Review, complete, prepare
 
 HOST = "127.0.0.1"
 PAGE = Path(__file__).with_name("index.html")
+
+
+class Request(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ReformulateRequest(Request):
+    text: str
+
+
+class GenerateRequest(Request):
+    text: str
+    review: Review
+
+
+class Problems(BaseModel):
+    """The body of every error response."""
+
+    problems: list[str]
+
+
+def validation_problems(error: ValidationError) -> list[str]:
+    return [
+        f"{'.'.join(str(part) for part in item['loc']) or 'request'}: {item['msg']}"
+        for item in error.errors()
+    ]
 
 
 def handler_for(effort: str) -> type[BaseHTTPRequestHandler]:
@@ -27,6 +55,9 @@ def handler_for(effort: str) -> type[BaseHTTPRequestHandler]:
             body = json.dumps(payload, ensure_ascii=False).encode()
             self.send_body(body, "application/json; charset=utf-8", status)
 
+        def send_problems(self, problems: list[str], status: int) -> None:
+            self.send_json(Problems(problems=problems).model_dump(), status)
+
         def local_request(self) -> bool:
             port = cast(HTTPServer, self.server).server_port
             address = f"{HOST}:{port}"
@@ -35,7 +66,7 @@ def handler_for(effort: str) -> type[BaseHTTPRequestHandler]:
                 or self.headers.get("Origin", f"http://{address}")
                 != f"http://{address}"
             ):
-                self.send_json({"problems": ["Open Petrica at its local address"]}, 403)
+                self.send_problems(["Open Petrica at its local address"], 403)
                 return False
             return True
 
@@ -54,29 +85,26 @@ def handler_for(effort: str) -> type[BaseHTTPRequestHandler]:
                 self.send_error(404)
                 return
             if self.headers.get_content_type() != "application/json":
-                self.send_json({"problems": ["Expected a JSON request"]}, 415)
+                self.send_problems(["Expected a JSON request"], 415)
                 return
             try:
                 size = int(self.headers.get("Content-Length", 0))
                 if not 0 < size <= 100_000:
                     raise ValueError("The request is empty or too large")
-                payload: object = json.loads(self.rfile.read(size))
-                if not isinstance(payload, dict):
-                    raise ValueError("Expected a text description")
-                payload = cast(dict[str, Any], payload)
-                text = payload.get("text")
-                if not isinstance(text, str):
-                    raise ValueError("Expected a text description")
+                body = self.rfile.read(size)
                 response: object
                 if self.path == "/reformulate":
-                    review = prepare(LanguageModel(effort), text)
-                    response = review.model_dump()
+                    request = ReformulateRequest.model_validate_json(body)
+                    response = prepare(LanguageModel(effort), request.text).model_dump()
                 else:
-                    review = Review.model_validate(payload.get("review"))
-                    result = complete(LanguageModel(effort), review, text)
+                    request = GenerateRequest.model_validate_json(body)
+                    result = complete(LanguageModel(effort), request.review, request.text)
                     response = render_generation(result, title="Petrica process")
+            except ValidationError as error:
+                self.send_problems(validation_problems(error), 400)
+                return
             except (ValueError, OSError) as error:
-                self.send_json({"problems": [str(error)]}, 400)
+                self.send_problems([str(error)], 400)
                 return
             self.send_json(response)
 

@@ -71,6 +71,9 @@ class Classifications(StructuredOutput):
 
 
 class Review(StructuredOutput):
+    # Responses always include problems, so the exported schema requires it.
+    model_config = ConfigDict(json_schema_serialization_defaults_required=True)
+
     text: str
     entities: Entities
     problems: list[str] = Field(default_factory=list)
