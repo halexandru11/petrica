@@ -1,8 +1,7 @@
-"""A loopback-only browser interface for the same workflow as the CLI."""
+"""A loopback-only JSON API that runs the CLI workflow for frontend/."""
 
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 import json
-from pathlib import Path
 from typing import cast
 
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -12,7 +11,6 @@ from .model import LanguageModel
 from .pipeline import Review, complete, prepare
 
 HOST = "127.0.0.1"
-PAGE = Path(__file__).with_name("index.html")
 
 
 class Request(BaseModel):
@@ -70,14 +68,6 @@ def handler_for(effort: str) -> type[BaseHTTPRequestHandler]:
                 return False
             return True
 
-        def do_GET(self) -> None:
-            if not self.local_request():
-                return
-            if self.path != "/":
-                self.send_error(404)
-                return
-            self.send_body(PAGE.read_bytes(), "text/html; charset=utf-8")
-
         def do_POST(self) -> None:
             if not self.local_request():
                 return
@@ -113,7 +103,7 @@ def handler_for(effort: str) -> type[BaseHTTPRequestHandler]:
 
 def serve(port: int, effort: str) -> None:
     with ThreadingHTTPServer((HOST, port), handler_for(effort)) as server:
-        print(f"Petrica is available at http://{HOST}:{server.server_port}", flush=True)
+        print(f"The Petrica API listens on http://{HOST}:{server.server_port}", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

@@ -14,7 +14,16 @@ With `--review`, the CLI opens the reformulation in `$VISUAL` or `$EDITOR` befor
 
 ## Open the web interface
 
-Run `uv run petrica serve` and open `http://127.0.0.1:8000`. Enter a description, review the reformulation, then preview and download the BPMN. To inspect an evaluation result, open its `.bpmn` file in the page. Opening a file uses no Codex turns. The diagram viewer loads from a CDN.
+The web interface in [frontend](frontend) needs [Node.js](https://nodejs.org/) 26.15 and [pnpm](https://pnpm.io/) 12.29. Start the API and the interface in two terminals:
+
+```sh
+uv run petrica serve
+cd frontend && pnpm install && pnpm dev
+```
+
+Open `http://localhost:5173`. Enter a description, review the reformulation, then preview and download the BPMN. To inspect an evaluation result, open its `.bpmn` file in the page. Opening a file uses no Codex turns. The development server forwards `/reformulate` and `/generate` to the API on `127.0.0.1:8000`, which accepts only requests that come from that address. `pnpm build` builds and typechecks the interface, and `pnpm start` serves the build on `http://localhost:4173` with the same forwarding.
+
+The frontend validates API data with Zod schemas generated from the Pydantic models. After changing a request or response model, run `pnpm api:generate` in `frontend`. `pnpm check` runs formatting, lint, the stale-schema check, tests and the build.
 
 ## Evaluate
 

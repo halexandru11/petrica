@@ -46,7 +46,7 @@ def main() -> int:
     evaluation.add_argument(
         "--dataset", type=Path, help="use a local copy of the PET JSON"
     )
-    web = commands.add_parser("serve", help="open the local web workflow")
+    web = commands.add_parser("serve", help="serve the API for the web frontend")
     web.add_argument("--port", type=int, default=8000)
     for command in (generate, evaluation):
         command.add_argument(
